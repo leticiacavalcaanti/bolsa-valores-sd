@@ -27,6 +27,16 @@ Configuração opcional por variáveis de ambiente (ver `.env.example`): `JWT_SE
 
 Com o sistema no ar: `python tests/smoke_test.py` (autenticação, validações, concorrência sobre o saldo).
 
+Testes da Parte 2 (resultados e análise em [docs/relatorio-testes.md](docs/relatorio-testes.md)):
+
+```bash
+python tests/part2/functional.py                 # 12 testes funcionais
+python tests/part2/load.py 10 3                  # carga com 5, 20, 50 e 100 usuários
+python tests/part2/faults.py market-service 15   # falha controlada
+```
+
+Métricas do mercado: http://localhost:8002/metrics (JSON).
+
 ## Estrutura
 
 ```
