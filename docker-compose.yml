@@ -30,30 +30,55 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  market-service:
+  # Duas instâncias do market-service atrás do balanceador (porta 8002). As portas 8012/8013 expõem cada uma para métricas.
+  market-service: &market
     build: ./market-service
-    environment:
+    image: bolsa-sd-market-service
+    environment: &market-env
       DATABASE_URL: postgresql://bolsa:bolsa@postgres:5432/bolsa
       JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-em-producao}
       INITIAL_BALANCE: "100000"
+      DB_POOL: "30"
+      INSTANCE_ID: market-1
+      # dona de cada ativo: instancia@host:ativos
+      SHARDS: "market-1@market-service:CAJU3,ARAC3,SERT3;market-2@market-service-2:MANG3,FORR3"
     ports:
-      - "8002:8000"
+      - "8012:8000"
     depends_on:
       postgres:
         condition: service_healthy
+    restart: unless-stopped
+
+  market-service-2:
+    <<: *market
+    environment:
+      <<: *market-env
+      INSTANCE_ID: market-2
+    ports:
+      - "8013:8000"
+
+  market-lb:
+    image: nginx:1.29-alpine
+    volumes:
+      - ./lb/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8002:8000"
+    depends_on:
+      - market-service
+      - market-service-2
     restart: unless-stopped
 
   npc-service:
     build: ./npc-service
     environment:
       AUTH_URL: http://auth-service:8000
-      MARKET_URL: http://market-service:8000
+      MARKET_URL: http://market-lb:8000
       INTERNAL_KEY: ${INTERNAL_KEY:-chave-interna-dev}
       NPC_INTERVAL: "4"
       NPC_SCALE: ${NPC_SCALE:-2}
     depends_on:
       - auth-service
-      - market-service
+      - market-lb
     restart: unless-stopped
 
   frontend:
@@ -66,7 +91,7 @@ services:
       - "3000:3000"
     depends_on:
       - auth-service
-      - market-service
+      - market-lb
     restart: unless-stopped
 
 volumes:

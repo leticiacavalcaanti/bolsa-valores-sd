@@ -9,11 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import engine
+from . import engine, sharding
 from .auth import User, current_user, user_from_token
+from .bus import INSTANCE, EventBus, publish
+from .db import transaction
 import time
 
-from fastapi import Request
+from fastapi import Request, Response
 
 from .observability import count_event, log_event, record_request, snapshot
 from .realtime import ConnectionManager
@@ -26,6 +28,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 manager = ConnectionManager()
+bus = EventBus(manager)
+
+
+@app.on_event("startup")
+async def start_bus():
+    await bus.start()
 
 
 @app.middleware("http")
@@ -43,7 +51,17 @@ async def measure(request: Request, call_next):
 def metrics():
     """Métricas do serviço em JSON (sem autenticação: só agregados, sem dados de usuários)."""
     data = snapshot()
-    data["online_users"] = len(manager.online_users())
+    data["instance"] = INSTANCE
+    data["assets"] = sharding.owned_by(INSTANCE)             # ativos cujo engine esta instância possui
+    data["owners"] = sharding.OWNERS
+    try:
+        with transaction() as cur:
+            cur.execute("SELECT 1")
+        data["database"] = True
+    except Exception:
+        data["database"] = False
+    data["online_users"] = len(bus.online_users())          # todas as instâncias
+    data["local_connections"] = len(manager.online_users())  # só nesta
     return data
 
 
@@ -61,7 +79,7 @@ async def market_error_handler(_, err: engine.MarketError):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "online": len(manager.online_users())}
+    return {"status": "ok", "instance": INSTANCE, "online": len(bus.online_users())}
 
 
 @app.get("/assets")
@@ -81,13 +99,26 @@ def portfolio(user: User = Depends(current_user)):
 
 @app.get("/online")
 def online(_: User = Depends(current_user)):
-    return {"users": manager.online_users()}
+    return {"users": bus.online_users()}
 
 
 @app.post("/orders", status_code=201)
-async def create_order(body: OrderRequest, user: User = Depends(current_user)):
+async def create_order(body: OrderRequest, request: Request, response: Response, user: User = Depends(current_user)):
+    # Particionamento: quem não é dona do ativo repassa à dona; se não conseguir conectar, assume (failover).
+    owner = sharding.OWNERS.get(body.symbol)
+    if owner and owner != INSTANCE and "x-forwarded-by" not in request.headers:
+        try:
+            status, payload = await run_in_threadpool(
+                sharding.forward, owner, body.model_dump_json().encode(), request.headers["authorization"], INSTANCE)
+            count_event("orders_forwarded")
+            return Response(content=payload, status_code=status, media_type="application/json", headers={"X-Engine": owner})
+        except sharding.OwnerUnreachable as err:
+            count_event("failover_orders")
+            log_event("FAILOVER", symbol=body.symbol, owner=owner, instance=INSTANCE, error=str(err)[:80])
+    response.headers["X-Engine"] = INSTANCE
     # O engine é síncrono (banco); roda em thread para não travar o event loop.
     count_event("orders_received")
+    count_event(f"orders_{body.symbol}" if body.symbol in sharding.OWNERS else "orders_other")
     result = await run_in_threadpool(
         engine.place_order, user.id, user.username, body.symbol, body.side, body.price, body.quantity
     )
@@ -109,8 +140,10 @@ def order_status(order_id: int, user: User = Depends(current_user)):
 @app.delete("/orders/{order_id}")
 async def cancel_order(order_id: int, user: User = Depends(current_user)):
     result = await run_in_threadpool(engine.cancel_order, user.id, order_id)
-    await manager.send_to_users({"type": "order_update", "order": result["order"]}, {user.id})
-    await manager.broadcast({"type": "book_update", **result["book"]})
+    await run_in_threadpool(publish, [
+        {"message": {"type": "order_update", "order": result["order"]}, "users": [user.id]},
+        {"message": {"type": "book_update", **result["book"]}, "users": None},
+    ])
     return result["order"]
 
 
@@ -120,16 +153,14 @@ def my_trades(user: User = Depends(current_user)):
 
 
 async def _publish(result: dict):
-    """Notifica os clientes afetados: livro e preço para todos, ordens para os donos."""
-    book = result["book"]
-    await manager.broadcast({"type": "book_update", **book})
+    """Publica no barramento: livro e preço para todos, ordens para os donos, em todas as instâncias."""
+    items = [{"message": {"type": "book_update", **result["book"]}, "users": None}]
     if result["trades"]:
-        await manager.broadcast({"type": "price_update", **result["asset"]})
-        for trade in result["trades"]:
-            await manager.broadcast({"type": "trade", **trade})
-    for order in result["orders"]:
-        await manager.send_to_users({"type": "order_update", "order": order}, {order["user_id"]})
-    log_event("CLIENTS_NOTIFIED", order_id=result["order_id"])
+        items.append({"message": {"type": "price_update", **result["asset"]}, "users": None})
+        items += [{"message": {"type": "trade", **t}, "users": None} for t in result["trades"]]
+    items += [{"message": {"type": "order_update", "order": o}, "users": [o["user_id"]]} for o in result["orders"]]
+    await run_in_threadpool(publish, items)
+    log_event("CLIENTS_NOTIFIED", order_id=result["order_id"], instance=INSTANCE)
 
 
 @app.websocket("/ws")
@@ -141,9 +172,10 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(...)):
         return
     await ws.accept()
     manager.add(ws, user.id, user.username)
-    log_event("CLIENT_CONNECTED", user=user.username)
+    log_event("CLIENT_CONNECTED", user=user.username, instance=INSTANCE)
     await ws.send_json({"type": "snapshot", "assets": await run_in_threadpool(engine.list_assets)})
-    await manager.broadcast({"type": "presence", "users": manager.online_users()})
+    await run_in_threadpool(bus.announce)
+    await ws.send_json({"type": "presence", "users": bus.online_users()})
     try:
         while True:
             await ws.receive_text()  # mantém a conexão; mensagens do cliente são ignoradas
@@ -151,5 +183,5 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(...)):
         pass
     finally:
         manager.remove(ws)
-        log_event("CLIENT_DISCONNECTED", user=user.username)
-        await manager.broadcast({"type": "presence", "users": manager.online_users()})
+        log_event("CLIENT_DISCONNECTED", user=user.username, instance=INSTANCE)
+        await run_in_threadpool(bus.announce)

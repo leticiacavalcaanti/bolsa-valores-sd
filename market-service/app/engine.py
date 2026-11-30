@@ -1,6 +1,6 @@
 """Matching engine, livro de ofertas e carteira.
 
-Consistência: cada ativo tem seu próprio engine (lock por ativo). As ordens de um mesmo
+Consistência: cada ativo tem seu próprio engine (lock por ativo, no processo e no PostgreSQL, para valer entre instâncias). As ordens de um mesmo
 ativo entram uma a uma (ordem total e prioridade temporal = id da ordem); ativos
 diferentes são processados em paralelo. Cada ordem e as negociações que ela gera são
 gravadas em uma única transação no PostgreSQL (tudo ou nada).
@@ -165,6 +165,12 @@ def _require_asset(cur, symbol: str):
 
 # ------------------------------------------------------------------ ordens
 
+def _cluster_lock(cur, symbol: str):
+    """Lock do ativo válido para TODAS as instâncias do market-service: lock consultivo do PostgreSQL,
+    liberado sozinho no commit/rollback (e se a instância cair no meio da ordem)."""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (symbol,))
+
+
 def place_order(user_id: int, username: str, symbol: str, side: str, price: Decimal, quantity: int):
     """Valida, insere no livro e casa a ordem. Retorna o que mudou, para notificação."""
     log_event("ORDER_RECEIVED", user=username, symbol=symbol, side=side, price=price, quantity=quantity)
@@ -176,6 +182,7 @@ def place_order(user_id: int, username: str, symbol: str, side: str, price: Deci
     with lock:
         try:
             with transaction() as cur:
+                _cluster_lock(cur, symbol)
                 return _place_order(cur, user_id, username, symbol, side, price, quantity)
         except MarketError as err:
             log_event("ORDER_REJECTED", user=username, symbol=symbol, reason=str(err))
@@ -357,6 +364,7 @@ def cancel_order(user_id: int, order_id: int):
         raise MarketError("Ordem não encontrada", 404)
     with _symbol_lock(found["symbol"]):  # mesmo lock do ativo: o livro não muda no meio de um casamento
         with transaction() as cur:
+            _cluster_lock(cur, found["symbol"])
             cur.execute(
                 "SELECT * FROM market.orders WHERE id = %s AND user_id = %s FOR UPDATE", (order_id, user_id)
             )
