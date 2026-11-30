@@ -1,29 +1,53 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { MARKET_URL } from "../../lib/api";
 import "./metricas.css";
 
+const INSTANCIAS = [
+  { nome: "market-1", url: "http://localhost:8012" },
+  { nome: "market-2", url: "http://localhost:8013" },
+];
 const INTERVALO = 2000;
 const PONTOS = 150; // 150 amostras x 2 s = 5 minutos
 const num = (v, casas = 1) => (v == null ? "–" : v.toLocaleString("pt-BR", { maximumFractionDigits: casas }));
 
-// Converte duas leituras seguidas dos contadores do /metrics em taxas "por segundo".
-function amostra(atual, anterior, quando) {
-  const lat = atual.latency["POST /orders"];
-  const base = {
-    quando, online: atual.online_users, p50: lat?.p50_ms ?? null, p95: lat?.p95_ms ?? null,
-    ordens: null, negocios: null, rejeitadas: null,
-  };
-  // sem leitura anterior, ou o serviço reiniciou (contadores zerados): não há taxa neste ponto
-  if (!anterior || atual.uptime_s < anterior.uptime_s) return base;
+// Converte duas leituras seguidas dos contadores de UMA instância em taxas "por segundo".
+function taxas(atual, anterior) {
+  // sem leitura anterior, ou a instância reiniciou (contadores zerados): não há taxa neste ponto
+  if (!atual || !anterior || atual.uptime_s <= anterior.uptime_s) return null;
   const dt = atual.uptime_s - anterior.uptime_s;
-  if (dt <= 0) return base;
   const taxa = (a, b) => Math.max(0, ((a || 0) - (b || 0)) / dt);
   return {
-    ...base,
     ordens: taxa(atual.events.orders_received, anterior.events.orders_received),
     negocios: taxa(atual.events.trades_executed, anterior.events.trades_executed),
     rejeitadas: taxa(atual.requests["POST /orders 422"], anterior.requests["POST /orders 422"]),
+  };
+}
+
+// Junta as instâncias: taxas somadas, uma série de ordens por instância e a pior latência entre elas.
+function amostra(atuais, anteriores, quando) {
+  const t = atuais.map((m, i) => taxas(m, anteriores[i]));
+  const soma = (k) => (t.some(Boolean) ? t.reduce((s, x) => s + (x ? x[k] : 0), 0) : null);
+  const pior = (k) => {
+    const v = atuais.map((m) => m?.latency["POST /orders"]?.[k]).filter((x) => x != null);
+    return v.length ? Math.max(...v) : null;
+  };
+  const vivos = atuais.filter(Boolean);
+  const porAtivo = {};
+  atuais.forEach((m, i) => {
+    const a = anteriores[i];
+    if (!m || !a || m.uptime_s <= a.uptime_s) return;
+    for (const ativo of Object.keys(m.owners ?? {})) {
+      const v = Math.max(0, ((m.events[`orders_${ativo}`] || 0) - (a.events[`orders_${ativo}`] || 0)) / (m.uptime_s - a.uptime_s));
+      porAtivo[ativo] ??= [0, 0];
+      porAtivo[ativo][i] = v;
+    }
+  });
+  return {
+    porAtivo,
+    quando, ordens: soma("ordens"), negocios: soma("negocios"), rejeitadas: soma("rejeitadas"),
+    i1: t[0]?.ordens ?? null, i2: t[1]?.ordens ?? null,
+    p50: pior("p50_ms"), p95: pior("p95_ms"),
+    online: vivos.length ? Math.max(...vivos.map((m) => m.online_users)) : null,
   };
 }
 
@@ -109,26 +133,35 @@ const AZUL = "#3987e5", LARANJA = "#d95926";
 
 export default function Metricas() {
   const [dados, setDados] = useState([]);
-  const [ultima, setUltima] = useState(null);
-  const [fora, setFora] = useState(false);
-  const anterior = useRef(null);
+  const [leituras, setLeituras] = useState(null);
+  const [servicos, setServicos] = useState({});
+  const donos = useRef({});
+  const anteriores = useRef([]);
 
   useEffect(() => {
     let vivo = true, timer;
-    const ler = async () => {
-      let ponto;
+    const lerUma = async ({ url }) => {
       try {
-        const r = await fetch(`${MARKET_URL}/metrics`, { cache: "no-store", signal: AbortSignal.timeout(1800) });
-        if (!r.ok) throw new Error();
-        const m = await r.json();
-        ponto = amostra(m, anterior.current, Date.now());
-        anterior.current = m;
-        if (vivo) { setUltima(m); setFora(false); }
+        const r = await fetch(`${url}/metrics`, { cache: "no-store", signal: AbortSignal.timeout(1800) });
+        return r.ok ? await r.json() : null;
       } catch {
-        ponto = { quando: Date.now(), ordens: null, negocios: null, rejeitadas: null, p50: null, p95: null, online: null };
-        if (vivo) setFora(true);
+        return null;
       }
+    };
+    const ler = async () => {
+      const saude = async (url) => {
+        try { return (await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(1800) })).ok; } catch { return false; }
+      };
+      const [atuais, auth, balanceador] = await Promise.all([
+        Promise.all(INSTANCIAS.map(lerUma)), saude("http://localhost:8001/health"), saude("http://localhost:8002/health"),
+      ]);
       if (!vivo) return;
+      const comDonos = atuais.find((m) => m?.owners);
+      if (comDonos) donos.current = comDonos.owners;
+      setServicos({ auth, balanceador, banco: atuais.some(Boolean) ? atuais.some((m) => m?.database) : null });
+      const ponto = amostra(atuais, anteriores.current, Date.now());
+      anteriores.current = atuais;
+      setLeituras(atuais);
       setDados((d) => [...d, ponto].slice(-PONTOS));
       timer = setTimeout(ler, INTERVALO);
     };
@@ -151,34 +184,77 @@ export default function Metricas() {
           <h1>Métricas do mercado</h1>
           <p className="muted">market-service, atualizado a cada 2 s · <a href="/">voltar ao Home Broker</a></p>
         </div>
-        <p className={`m-estado ${fora ? "fora" : "ok"}`} role="status">
-          {fora ? "✕ market-service sem resposta" : ultima ? `✓ no ar há ${num(ultima.uptime_s, 0)} s` : "conectando…"}
-        </p>
+        <div className="m-instancias" role="status">
+          {INSTANCIAS.map((inst, i) => {
+            const m = leituras?.[i];
+            return (
+              <p key={inst.nome} className={`m-estado ${leituras && !m ? "fora" : "ok"}`}>
+                {!leituras ? `${inst.nome}: conectando…` : m ? `✓ ${inst.nome} no ar há ${num(m.uptime_s, 0)} s` : `✕ ${inst.nome} sem resposta`}
+              </p>
+            );
+          })}
+        </div>
       </header>
+
+      <ul className="m-servicos" aria-label="Estado dos serviços">
+        {[["auth-service", servicos.auth], ["balanceador (porta 8002)", servicos.balanceador], ["PostgreSQL", servicos.banco]].map(([nome, ok]) => (
+          <li key={nome} className={`m-estado ${ok === false ? "fora" : "ok"}`}>
+            {ok == null ? `${nome}: sem informação` : ok ? `✓ ${nome}` : `✕ ${nome} sem resposta`}
+          </li>
+        ))}
+      </ul>
+
+      <section className="m-cartao">
+        <header><h2>Engines por ativo</h2></header>
+        <div className="m-tabela">
+          <table>
+            <thead><tr><th>Ativo</th><th>Instância dona</th><th>Quem está executando agora</th><th className="num">Ordens/s</th></tr></thead>
+            <tbody>
+              {Object.entries(donos.current).map(([ativo, dona]) => {
+                const i = INSTANCIAS.findIndex((x) => x.nome === dona);
+                const donaViva = Boolean(leituras?.[i]);
+                const substituta = INSTANCIAS.find((x, j) => j !== i && leituras?.[j]);
+                const taxa = dados.at(-1)?.porAtivo?.[ativo];
+                return (
+                  <tr key={ativo}>
+                    <td><b>{ativo}</b></td>
+                    <td>{dona}</td>
+                    <td className={donaViva ? "" : "down"}>
+                      {donaViva ? dona : substituta ? `${substituta.nome} assumiu (failover)` : "ninguém: ativo indisponível"}
+                    </td>
+                    <td className="num">{num(taxa ? taxa[0] + taxa[1] : null)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <div className="m-cartoes">
         {cartoes.map(([rotulo, valor]) => <div key={rotulo} className="m-numero"><span>{rotulo}</span><b>{valor}</b></div>)}
       </div>
 
       <div className="m-grade-graficos">
-        <Grafico titulo="Ordens recebidas por segundo" unidade="ordens/s" dados={dados} series={[{ chave: "ordens", nome: "ordens", cor: AZUL }]} />
+        <Grafico titulo="Ordens por segundo em cada instância" unidade="ordens/s" dados={dados}
+          series={[{ chave: "i1", nome: "market-1", cor: AZUL }, { chave: "i2", nome: "market-2", cor: LARANJA }]} />
         <Grafico titulo="Negociações por segundo" unidade="negociações/s" dados={dados} series={[{ chave: "negocios", nome: "negociações", cor: AZUL }]} />
-        <Grafico titulo="Latência de POST /orders (ms, últimas 2.000 ordens)" unidade="ms" dados={dados}
+        <Grafico titulo="Latência de POST /orders (ms, pior instância)" unidade="ms" dados={dados}
           series={[{ chave: "p50", nome: "p50", cor: AZUL }, { chave: "p95", nome: "p95", cor: LARANJA }]} />
         <Grafico titulo="Ordens rejeitadas por segundo (saldo ou ativo insuficiente)" unidade="rejeições/s" dados={dados}
           series={[{ chave: "rejeitadas", nome: "rejeitadas", cor: AZUL }]} />
       </div>
 
-      {ultima && (
+      {leituras?.some(Boolean) && (
         <section className="m-cartao">
-          <header><h2>Tabela por rota (desde o último início do serviço)</h2></header>
+          <header><h2>Tabela por rota e instância (desde o último início de cada uma)</h2></header>
           <div className="m-tabela">
             <table>
-              <thead><tr><th>Rota</th><th className="num">Amostras</th><th className="num">p50 (ms)</th><th className="num">p95 (ms)</th><th className="num">p99 (ms)</th></tr></thead>
+              <thead><tr><th>Instância</th><th>Rota</th><th className="num">Amostras</th><th className="num">p50 (ms)</th><th className="num">p95 (ms)</th><th className="num">p99 (ms)</th></tr></thead>
               <tbody>
-                {Object.entries(ultima.latency).filter(([r]) => !r.includes("favicon")).map(([rota, v]) => (
-                  <tr key={rota}><td>{rota}</td><td className="num">{num(v.count, 0)}</td><td className="num">{num(v.p50_ms)}</td><td className="num">{num(v.p95_ms)}</td><td className="num">{num(v.p99_ms)}</td></tr>
-                ))}
+                {leituras.flatMap((m, i) => Object.entries(m?.latency ?? {}).filter(([r]) => r.includes("/orders") || r.includes("/assets")).map(([rota, v]) => (
+                  <tr key={i + rota}><td>{INSTANCIAS[i].nome}</td><td>{rota}</td><td className="num">{num(v.count, 0)}</td><td className="num">{num(v.p50_ms)}</td><td className="num">{num(v.p95_ms)}</td><td className="num">{num(v.p99_ms)}</td></tr>
+                )))}
               </tbody>
             </table>
           </div>

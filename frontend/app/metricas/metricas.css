@@ -35,3 +35,6 @@
 .m-tabela th, .m-tabela td { padding: 8px 10px; border-bottom: 1px solid var(--rule); text-align: left; }
 .m-tabela th { color: var(--muted); font-weight: 500; }
 .m-tabela th.num, .m-tabela td.num { text-align: right; }
+
+.m-instancias { display: flex; gap: 8px; flex-wrap: wrap; }
+.m-servicos { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
