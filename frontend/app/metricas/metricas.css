@@ -1,0 +1,37 @@
+.metricas { max-width: 1280px; margin: 0 auto; padding: var(--pad) var(--gap); display: flex; flex-direction: column; gap: var(--gap); }
+.metricas h1 { font-size: 22px; line-height: 28px; }
+.metricas h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.metricas a { color: var(--accent); }
+.m-topo { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: var(--gap); }
+.m-estado { border: 1px solid; border-radius: var(--radius-control); padding: 6px 14px; }
+.m-estado.ok { color: var(--pill-positive-ink); }
+.m-estado.fora { color: var(--pill-negative-ink); background: var(--pill-negative-bg); }
+.m-cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--gap); }
+.m-numero, .m-cartao { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--card-pad); }
+.m-numero { display: flex; flex-direction: column; gap: 6px; }
+.m-numero span { color: var(--soft); }
+.m-numero b { font-size: 32px; line-height: 38px; font-weight: 600; }
+.m-grade-graficos { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: var(--gap); }
+@media (max-width: 520px) { .m-grade-graficos { grid-template-columns: 1fr; } }
+.m-cartao { min-width: 0; }
+.m-cartao header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.m-legenda { display: flex; gap: 14px; list-style: none; margin: 0; padding: 0; color: var(--soft); }
+.m-legenda li { display: flex; align-items: center; gap: 6px; }
+.m-legenda span { width: 14px; height: 3px; border-radius: 2px; }
+.m-area { position: relative; }
+.m-area svg { display: block; }
+.m-area text { fill: var(--muted); font-size: 11px; }
+.m-grade { stroke: var(--border); stroke-width: 1; }
+.m-linha { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.m-cursor { stroke: var(--control); stroke-width: 1; }
+.m-ponto { stroke: var(--surface); stroke-width: 2; }
+.m-dica { position: absolute; top: 6px; pointer-events: none; background: var(--raised); border: 1px solid var(--control); border-radius: var(--radius-card); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; width: 170px; }
+.m-dica time { color: var(--muted); }
+.m-dica span { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--soft); }
+.m-dica i { width: 8px; height: 8px; border-radius: 50%; }
+.m-dica b { color: var(--text); }
+.m-tabela { overflow-x: auto; }
+.m-tabela table { width: 100%; border-collapse: collapse; }
+.m-tabela th, .m-tabela td { padding: 8px 10px; border-bottom: 1px solid var(--rule); text-align: left; }
+.m-tabela th { color: var(--muted); font-weight: 500; }
+.m-tabela th.num, .m-tabela td.num { text-align: right; }
