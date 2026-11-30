@@ -15,7 +15,7 @@ Bolsa virtual de empresas fictícias com temática sergipana. Cada jogador come�
 ### Regras de negociação
 
 - Apenas **ordens limitadas** (preço máximo de compra ou mínimo de venda) em quantidades inteiras.
-- **Prioridade de preço e depois temporal**: compras de maior preço e vendas de menor preço primeiro; em empate, a ordem mais antiga (menor id, atribuído dentro do lock do engine).
+- **Prioridade de preço e depois temporal**: compras de maior preço e vendas de menor preço primeiro; em empate, a ordem mais antiga (menor id, atribuído dentro do lock do engine do ativo).
 - A negociação ocorre ao **preço da ordem que já estava no livro**; o preço do ativo passa a ser o da última negociação.
 - **Execução parcial**: a ordem permanece no livro com o restante até ser preenchida ou cancelada.
 - **Reserva**: o valor de ordens de compra abertas e a quantidade de ordens de venda abertas ficam indisponíveis para novas ordens, impedindo uso duplo de saldo ou ativos.
@@ -44,9 +44,9 @@ Microsserviços em contêineres (Docker Compose): `auth-service`, `market-servic
 
 ## 4. Consistência
 
-- **Mercado (forte)**: um lock no engine serializa as ordens e cada ordem é processada em **uma única transação** (ordem, negociações, saldos, carteiras, livro e preço). Se algo falha, nada é gravado, garantindo atomicidade. O saldo é travado (`FOR UPDATE`) durante a validação e as reservas evitam duas ordens concorrentes usarem o mesmo saldo (verificado em teste com 20 requisições simultâneas).
+- **Mercado (forte)**: um lock por ativo serializa as ordens de cada ativo (ativos diferentes rodam em paralelo) e cada ordem é processada em **uma única transação** (ordem, negociações, saldos, carteiras, livro e preço). Se algo falha, nada é gravado, garantindo atomicidade. As contas do investidor e das contrapartes são travadas (`FOR UPDATE`), em ordem de `user_id`, durante a validação e as reservas evitam duas ordens concorrentes usarem o mesmo saldo (verificado em teste com 20 requisições simultâneas).
 - **Interface (eventual)**: os clientes recebem os eventos por WebSocket; após uma queda, refazem as consultas por REST e convergem para o estado do servidor.
-- **Trade-off**: o lock global limita o paralelismo, mas elimina condições de corrida e deadlocks entre ativos. A evolução é o particionamento por ativo.
+- **Trade-off**: o lock por ativo permite paralelismo entre ativos, ao custo de exigir uma ordem fixa de travamento das contas para não haver deadlock. Ordens do mesmo ativo continuam seriais.
 
 ## 5. Tolerância a falhas
 
@@ -90,4 +90,7 @@ Um mesmo agente pode ter ordens que se cruzam (por exemplo, compra acima da pró
 
 ## 8. Próximos passos (Parte 2)
 
-Eventos econômicos propagados aos agentes, métricas (Prometheus/Grafana), testes de carga, particionamento do engine por ativo, fila de eventos entre serviços e demonstração de falha com réplicas.
+Situação na entrega final (30/11):
+
+- **Feito:** engine por ativo, métricas em `/metrics`, comprador e vendedor nas negociações, testes funcionais, de carga e de falha, relatório de testes.
+- **Não feito:** eventos econômicos, Prometheus/Grafana e painel, fila de eventos entre serviços e demonstração com réplicas do market-service.
