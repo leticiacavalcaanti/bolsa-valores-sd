@@ -92,5 +92,5 @@ Um mesmo agente pode ter ordens que se cruzam (por exemplo, compra acima da pró
 
 Situação na entrega final (30/11):
 
-- **Feito:** engine por ativo, métricas em `/metrics`, comprador e vendedor nas negociações, testes funcionais, de carga e de falha, relatório de testes.
-- **Não feito:** eventos econômicos, Prometheus/Grafana e painel, fila de eventos entre serviços e demonstração com réplicas do market-service.
+- **Feito:** engine por ativo em duas instâncias do market-service com balanceador e failover, painel de monitoramento, engine por ativo, métricas em `/metrics`, comprador e vendedor nas negociações, testes funcionais, de carga e de falha, relatório de testes.
+- **Não feito:** eventos econômicos, Prometheus/Grafana, fila de eventos dedicada (usamos `NOTIFY` do PostgreSQL) e réplica do banco.

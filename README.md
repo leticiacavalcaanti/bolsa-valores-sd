@@ -35,7 +35,10 @@ python tests/part2/load.py 10 3                  # carga com 5, 20, 50 e 100 usu
 python tests/part2/faults.py market-service 15   # falha controlada
 ```
 
-Métricas do mercado: http://localhost:8002/metrics (JSON).
+Réplicas (duas instâncias, balanceador na porta 8002): `python tests/part2/replicas.py` testa particionamento, failover e conservação.
+Falha para demonstrar: `docker compose stop market-service` (a outra instância assume) e `docker compose start market-service`.
+
+Painel de monitoramento: http://localhost:3000/metricas · métricas em JSON: http://localhost:8012/metrics e http://localhost:8013/metrics.
 
 ## Estrutura
 

@@ -52,16 +52,37 @@ sequenceDiagram
 |---|---|---|
 | Estilo | Microsserviços leves por responsabilidade | Auth isolado, mercado como único dono do estado, NPCs podem cair sem afetar o mercado |
 | Protocolos | REST para comandos, WebSocket para eventos | Comandos precisam de resposta e status HTTP; eventos precisam de push em tempo real |
-| Consistência do mercado | Forte: um lock por ativo, travas de conta no banco e uma transação por ordem | Ordem total das ordens de cada ativo (prioridade temporal), paralelismo entre ativos e atomicidade de saldo, carteira e negociação |
+| Consistência do mercado | Forte: um lock por ativo (no processo e no PostgreSQL), travas de conta no banco e uma transação por ordem | Ordem total das ordens de cada ativo (prioridade temporal), paralelismo entre ativos e atomicidade de saldo, carteira e negociação |
 | Consistência da interface | Eventual | O cliente recebe eventos por WebSocket e ressincroniza por REST após reconectar |
 | Persistência | PostgreSQL (ACID) | Transações garantem que ordem + negociações + saldos sejam gravados juntos ou nenhum |
 | Segurança | JWT, bcrypt, validação com Pydantic, dono verificado em cada ordem | Ordens de outro usuário aparecem como inexistentes |
 | Agentes | Clientes comuns da API, com prefixo `npc_` reservado | O mercado não confia no cliente: o prefixo só é obtido por chave interna |
 
+## Réplicas do market-service
+
+```mermaid
+flowchart LR
+    B[Home Broker e NPCs] -->|REST e WebSocket :8002| LB[market-lb nginx]
+    LB --> M1[market-1<br/>dona de CAJU3, ARAC3, SERT3]
+    LB --> M2[market-2<br/>dona de MANG3, FORR3]
+    M1 <-->|repassa ordens do ativo da outra| M2
+    M1 -->|transações, lock por ativo, NOTIFY| P[(PostgreSQL)]
+    M2 -->|transações, lock por ativo, NOTIFY| P
+    P -.->|LISTEN: eventos para os WebSockets| M1
+    P -.->|LISTEN| M2
+```
+
+- **Um engine por ativo, em instâncias separadas:** cada ativo tem uma instância dona (`SHARDS`). A ordem que chega na outra é repassada à dona.
+- **Failover:** se não for possível conectar à dona, a instância que recebeu a ordem a executa. Um *circuit breaker* (3 s) evita novas tentativas lentas.
+  Se a conexão foi feita e a resposta não veio, devolve 503 sem repetir, para não duplicar a ordem.
+- **Segurança entre instâncias:** `pg_advisory_xact_lock` por ativo no PostgreSQL impede duas execuções simultâneas do mesmo ativo, mesmo durante o failover.
+- **Eventos:** cada instância publica com `NOTIFY` e todas repassam aos seus WebSockets; a presença é anunciada a cada 2 s e expira em 6 s.
+- **Monitoramento:** `http://localhost:3000/metricas` mostra instâncias, serviços, dona de cada ativo, failover e gráficos em tempo real.
+- O cancelamento de ordem é atendido pela instância que o recebe (protegido pelo mesmo lock no banco).
+
 ## Limitações conhecidas e evolução
 
-- Cada ativo tem seu lock: ordens do mesmo ativo são seriais; ativos diferentes são paralelos. As contas do investidor e das contrapartes são travadas (`FOR UPDATE`) sempre em ordem crescente de `user_id`, o que evita deadlock entre ativos. Nos testes de carga numa única máquina, a troca do lock global pelo lock por ativo **não trouxe ganho de vazão mensurável** (ver [relatorio-testes.md](relatorio-testes.md)).
-- O lock é de processo: vale para uma única instância do market-service. Evolução: um engine por ativo em instâncias separadas.
-- Métricas em `GET /metrics` do market-service (JSON): requisições por rota, latência p50/p95/p99, ordens/s, negociações e usuários online.
-- O market-service tem uma única instância; a falha dele é detectada e recuperada pelo `restart` do Docker e pela reconexão dos clientes, sem perda de dados confirmados.
-- O banco é único (schemas separados). Evolução: um banco por serviço e/ou réplica de leitura.
+- **As réplicas não aumentaram a vazão nesta máquina: ela caiu** (ver relatório de testes). Há um salto a mais, o `NOTIFY` e as duas instâncias disputam a mesma CPU e o mesmo banco. O ganho é de disponibilidade.
+- PostgreSQL e balanceador são únicos: são os pontos únicos de falha. Evolução: réplica do banco e balanceador redundante.
+- A divisão dos ativos é fixa, por configuração; não há rebalanceamento automático nem eleição.
+- Eventos publicados por transações diferentes podem chegar fora de ordem; a tela se corrige no próximo evento ou ao ressincronizar.
