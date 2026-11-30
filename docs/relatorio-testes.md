@@ -81,6 +81,33 @@ Carga: N usuários simultâneos enviando ordens limitadas aleatórias perto do p
 
 **Lock global → lock por ativo:** a mudança (um lock por ativo, travamento das contas em ordem crescente de `user_id` para evitar deadlock) **não trouxe ganho mensurável** nesta máquina: as diferenças estão dentro dos intervalos de confiança (que são largos). O gargalo passou a ser outro: o PostgreSQL chegou a ~35% de CPU, existe **um único processo Python** (GIL) e o gerador de carga e os 14 agentes compartilham a mesma máquina. O ganho teórico do lock por ativo só apareceria com mais CPU/instâncias. Houve picos de latência de 4–6 s em algumas repetições (p95 com IC largo); a causa não foi investigada.
 
+## Réplicas do market-service (30/11)
+
+Mudança posterior aos testes das seções anteriores, que mediram **uma única instância**. Agora há duas instâncias, cada uma dona de alguns ativos, atrás de um balanceador.
+
+| Teste | Obtido | Status |
+|---|---|---|
+| R1 cada ativo é executado pela instância dona, por qualquer porta de entrada | {'CAJU3': ('market-1', 'market-1'), 'ARAC3': ('market-1', 'market-1'), 'SERT3': ('market-1', 'market-1'), 'MANG3': ('market-2', 'market-2'), 'FORR3': ('market-2', 'market-2')} | passou |
+| R2 carga cruzada nas duas instâncias sem erro nem deadlock | 300 ordens, erros=[] | passou |
+| R3 dinheiro e ativos se conservam; nada negativo | dinheiro 64700000.0 -> 66700000.0 (contas novas: 2000000.0), ativos 70000.0 -> 70000.0, negativos 0.0,0.0 | passou |
+| R4 failover: com market-1 parada, ordens do ativo dela são executadas pela market-2 | 12/12 aceitas por market-2; latência mediana 0.03s, máxima 4.02s | passou |
+| R5 a dona volta e reassume o ativo | reassumiu em 4.6s após o start | passou |
+
+Reexecutável: `python tests/part2/replicas.py`. Os 12 testes funcionais também passaram através do balanceador, e clientes WebSocket ligados a uma instância receberam eventos de ordens executadas na outra.
+
+### Carga: 1 instância (18/11) x 2 instâncias (30/11)
+
+| Usuários | Ordens/s, 1 instância | p95 (ms) | Ordens/s, 2 instâncias | p95 (ms) |
+|---|---|---|---|---|
+| 5 | 21.6 ± 6.4 | 357 | 16.5 ± 5.5 | 563 |
+| 20 | 32.9 ± 2.2 | 1111 | 19.5 ± 3.1 | 1656 |
+| 50 | 36.6 ± 2.4 | 1907 | 26.5 ± 4.6 | 2634 |
+| 100 | 40.7 ± 3.0 | 2622 | 28.2 ± 2.3 | 4019 |
+
+**As duas instâncias reduziram a vazão e aumentaram a latência**, sem erros de infraestrutura. Causas prováveis, não isoladas: repasse entre instâncias, `NOTIFY` por evento e duas instâncias disputando a mesma CPU e o mesmo banco. As duas medições foram feitas em dias diferentes, na mesma máquina, o que também limita a comparação. O benefício obtido é de **disponibilidade**: com uma instância parada o mercado continua operando.
+
+A seção 3 (falha do `market-service`) descreve a arquitetura de uma instância; com réplicas, parar uma delas não derruba o mercado. As limitações da seção 5 sobre instância única passam a valer para o PostgreSQL e o balanceador.
+
 ## 5. Problemas encontrados, correções e limitações
 
 | Problema | Causa | Correção |
