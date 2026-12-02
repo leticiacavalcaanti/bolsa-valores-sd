@@ -190,6 +190,28 @@ O **PostgreSQL é o maior consumidor** (~1,7 a 1,9 núcleo de 4): é o gargalo p
 
 **Defeito encontrado e corrigido neste teste:** a primeira execução mostrou travadas de até **8 s** durante a falha (1.756 ordens, 0 erros, mas vazão zerada por alguns segundos). Diagnóstico (`diag_failover.py`): o repasse à dona usava `connect()` com timeout de 1 s, mas a consulta de DNS não obedece esse timeout, e com o contêiner parado o DNS do Docker levava ~8 s para desistir. Correção em `market-service/app/sharding.py`: resolução do nome com prazo de 1 s. Resultado: pior espera de **8 s para ~1,1 s** (1,5 s no teste completo). Uma ordem em andamento no instante da parada pode retornar erro e **não** é repetida automaticamente, para não duplicar.
 
+## Queda total do mercado: as duas instâncias param (02/12)
+
+Pior caso do mercado: `docker compose stop market-service market-service-2`. O teste cria uma **ordem de venda aberta** (que ainda não casou), derruba as duas instâncias, confere o que acontece durante a queda, religa e verifica se a ordem **retoma** (volta a participar do mercado). Reexecutável: `python tests/part2/queda_total.py`.
+
+| Teste | Resultado | Status |
+|---|---|---|
+| P1 jogador A compra ações do mercado | FILLED | passou |
+| P2 venda de A fica ABERTA no livro | ordem #513825 a R$ 34.64 (spread 34.47 a 34.82) | passou |
+| 1 durante a queda nenhuma requisição é atendida (erro 502 ou sem resposta) | 24 requisições, códigos [502, 504] | passou |
+| 2 a ordem aberta continua gravada no banco com o mercado fora | linha no banco: 513825|OPEN|0|3|34.64 | passou |
+| 3 ao voltar, a ordem continua ABERTA (nada se perdeu) | status=OPEN executada=0 (mercado voltou em 1.6s) | passou |
+| 3b ela aparece de novo no livro de ofertas | venda a R$ 34.64: 3 ações no livro | passou |
+| 4 'retomar': a compra nova casa com a ordem que estava aberta antes da queda | 1 negociação(ões); vendedor=['qa20343668681'] | passou |
+| 4b a ordem de A passa a EXECUTADA | FILLED | passou |
+| 5 dinheiro e ações conferem | A: +R$ 103.92, -3 ações; B: -R$ 103.92, +3 ações (esperado R$ 103.92) | passou |
+| 6a robôs enviando ordens de novo | 152 ordens em 15 s | passou |
+| 6b robôs continuam de pé durante a queda e voltam a negociar sozinhos | durante a queda: bolsa-sd-npc-service-1 Up 56 seconds; linhas de erro no log: 51; depois: 192 ordens em 20 s | passou |
+
+Conclusões: (1) durante a queda o mercado é indisponível, mas **o estado não se perde**, porque ordens, saldos e carteiras estão no PostgreSQL e as instâncias não guardam estado do mercado na memória; (2) "retomar" significa que a ordem aberta continua no livro e **casa normalmente** com uma ordem nova depois que o mercado volta; (3) os robôs continuam de pé (capturam o erro e tentam de novo) e voltam a negociar sozinhos; (4) o mercado voltou a responder 1,6 s depois do `start`. Limitação: uma ordem **em andamento** no instante exato da queda pode retornar erro e não é repetida automaticamente; o teste não injeta esse instante. A reconexão do Home Broker (espera de 1, 2, 4 até 10 s) está no código (`frontend/lib/useMarket.js`), mas não foi testada no navegador neste teste.
+
+**Defeito do teste corrigido durante a execução:** o livro de ofertas pode ficar "cruzado" (melhor compra acima da melhor venda), pois os robôs não negociam consigo mesmos; nesse caso uma venda no meio do spread casa na hora em vez de ficar aberta. O teste agora escolhe um ativo com folga entre as pontas.
+
 ## 5. Problemas encontrados, correções e limitações
 
 | Problema | Causa | Correção |

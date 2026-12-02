@@ -1,0 +1,81 @@
+{
+ "testes": [
+  {
+   "teste": "P1 jogador A compra ações do mercado",
+   "status": "passou",
+   "obtido": "FILLED",
+   "hora": "2026-12-02 11:05:44"
+  },
+  {
+   "teste": "P2 venda de A fica ABERTA no livro",
+   "status": "passou",
+   "obtido": "ordem #513825 a R$ 34.64 (spread 34.47 a 34.82)",
+   "hora": "2026-12-02 11:05:44"
+  },
+  {
+   "teste": "1 durante a queda nenhuma requisição é atendida (erro 502 ou sem resposta)",
+   "status": "passou",
+   "obtido": "24 requisições, códigos [502, 504]",
+   "hora": "2026-12-02 11:05:58"
+  },
+  {
+   "teste": "2 a ordem aberta continua gravada no banco com o mercado fora",
+   "status": "passou",
+   "obtido": "linha no banco: 513825|OPEN|0|3|34.64",
+   "hora": "2026-12-02 11:05:58"
+  },
+  {
+   "teste": "3 ao voltar, a ordem continua ABERTA (nada se perdeu)",
+   "status": "passou",
+   "obtido": "status=OPEN executada=0 (mercado voltou em 1.6s)",
+   "hora": "2026-12-02 11:06:04"
+  },
+  {
+   "teste": "3b ela aparece de novo no livro de ofertas",
+   "status": "passou",
+   "obtido": "venda a R$ 34.64: 3 ações no livro",
+   "hora": "2026-12-02 11:06:04"
+  },
+  {
+   "teste": "4 'retomar': a compra nova casa com a ordem que estava aberta antes da queda",
+   "status": "passou",
+   "obtido": "1 negociação(ões); vendedor=['qa20343668681']",
+   "hora": "2026-12-02 11:06:04"
+  },
+  {
+   "teste": "4b a ordem de A passa a EXECUTADA",
+   "status": "passou",
+   "obtido": "FILLED",
+   "hora": "2026-12-02 11:06:05"
+  },
+  {
+   "teste": "5 dinheiro e ações conferem",
+   "status": "passou",
+   "obtido": "A: +R$ 103.92, -3 ações; B: -R$ 103.92, +3 ações (esperado R$ 103.92)",
+   "hora": "2026-12-02 11:06:05"
+  },
+  {
+   "teste": "6a robôs enviando ordens de novo",
+   "status": "passou",
+   "obtido": "152 ordens em 15 s",
+   "hora": "2026-12-02 11:06:46"
+  },
+  {
+   "teste": "6b robôs continuam de pé durante a queda e voltam a negociar sozinhos",
+   "status": "passou",
+   "obtido": "durante a queda: bolsa-sd-npc-service-1 Up 56 seconds; linhas de erro no log: 51; depois: 192 ordens em 20 s",
+   "hora": "2026-12-02 11:07:28"
+  }
+ ],
+ "linha_do_tempo": [
+  {
+   "evento": "market-service e market-service-2 parados",
+   "hora": "2026-12-02 11:05:45"
+  },
+  {
+   "evento": "mercado de volta (health 200 pelo balanceador)",
+   "segundos_apos_start": 1.6,
+   "hora": "2026-12-02 11:06:01"
+  }
+ ]
+}
