@@ -8,8 +8,10 @@
 
 Configuração (SHARDS), igual em todas as instâncias:  "market-1@market-service:CAJU3,ARAC3;market-2@market-service-2:MANG3"
 """
+import concurrent.futures
 import http.client
 import os
+import socket
 import time
 
 
@@ -39,11 +41,28 @@ BREAKER_S = float(os.environ.get("BREAKER_SECONDS", "3"))
 _down_until: dict = {}   # circuit breaker: dona que recusou conexao fica "aberta" por alguns segundos
 
 
+_dns = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="dns")
+
+
+def _resolve(host: str, timeout: float = 1.0) -> str:
+    """Resolve o nome com prazo. O timeout do socket NÃO cobre a consulta de DNS: com o contêiner da dona parado,
+    o DNS do Docker leva ~8 s para desistir, e cada ordem ficava presa esse tempo."""
+    try:
+        return _dns.submit(socket.gethostbyname, host).result(timeout=timeout)
+    except (concurrent.futures.TimeoutError, OSError) as err:
+        raise OwnerUnreachable(f"DNS de {host}: {type(err).__name__}") from err
+
+
 def forward(owner: str, body: bytes, authorization: str, sender: str) -> tuple[int, bytes]:
     """Repassa POST /orders à instância dona. Retorna (status, corpo)."""
     if time.monotonic() < _down_until.get(owner, 0):
         raise OwnerUnreachable("circuito aberto")   # nao gasta tempo tentando conectar de novo
-    conn = http.client.HTTPConnection(HOSTS[owner], 8000, timeout=1.0)
+    try:
+        address = _resolve(HOSTS[owner])
+    except OwnerUnreachable:
+        _down_until[owner] = time.monotonic() + BREAKER_S
+        raise
+    conn = http.client.HTTPConnection(address, 8000, timeout=1.0)
     try:
         try:
             conn.connect()
