@@ -23,7 +23,7 @@ from common import MARKET, RES, call, mean_ci, new_user, now, pct
 
 SYMS = ["CAJU3", "ARAC3", "SERT3", "MANG3", "FORR3"]
 DUR = float(sys.argv[1]) if len(sys.argv) > 1 else 10
-REPS = 3
+REPS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
 CENARIOS = (5, 20, 50, 100, 200)
 
 

@@ -126,7 +126,22 @@ média ± IC 95%. Cada usuário envia ordens limitadas aleatórias perto do pre�
 
 ![carga](../tests/part2/results/g_carga_comparativo.png)
 
-Resultado: a vazão fica entre ~15 e ~27 ordens/s e cresce pouco com mais usuários, enquanto a latência p95 sobe de ~0,4 s (5 usuários) para ~1,6 a 2,0 s (200): a fila cresce sem ganho de vazão (saturação). **Entre 1 e 2 instâncias não há diferença clara**: com 100 e 200 usuários as duas instâncias aparecem um pouco acima, mas os intervalos se sobrepõem. O benefício das réplicas é de disponibilidade, não de velocidade.
+Resultado: a vazão fica entre ~15 e ~27 ordens/s e cresce pouco com mais usuários, enquanto a latência p95 sobe de ~0,4 s (5 usuários) para ~1,6 a 2,0 s (200): a fila cresce sem ganho de vazão (saturação). **Entre 1 e 2 instâncias não há diferença clara**: com 100 e 200 usuários as duas instâncias aparecem um pouco acima, mas os intervalos se sobrepõem. Veja a repetição logo abaixo, que mostra vantagem das duas instâncias a partir de 20 usuários.
+
+### Repetição completa na mesma rodada (5 repetições)
+
+Os testes de carga foram repetidos do zero, as duas configurações em sequência (primeiro 1 instância, depois 2), com 5 repetições de 10 s por cenário. Esta é a medição mais confiável e **substitui a tabela acima na conclusão**. Arquivos: `results/load_completo_r2_*.json/.csv`, `results/recursos_carga_r2_*.csv`.
+
+| Usuários | Ordens/s (1 inst.) | p95 ms (1 inst.) | Ordens/s (2 inst.) | p95 ms (2 inst.) |
+|---|---|---|---|---|
+| 5 | 18.8 ± 1.9 | 386 | 21.0 ± 2.6 | 434 |
+| 20 | 19.6 ± 2.5 | 807 | 25.6 ± 1.2 | 694 |
+| 50 | 13.7 ± 4.3 | 930 | 25.6 ± 2.3 | 987 |
+| 100 | 18.5 ± 3.7 | 1697 | 26.7 ± 1.8 | 1143 |
+| 200 | 21.2 ± 2.1 | 1346 | 26.1 ± 1.8 | 1149 |
+
+Nenhum erro de infraestrutura nem timeout em nenhum cenário. Com 5 usuários as configurações empatam; **a partir de 20 usuários duas instâncias sustentam ~26 ordens/s** (a instância única oscila entre 14 e 21) e a latência p95 é menor ou igual. O PostgreSQL usou ~196% de CPU (1 inst.) e ~225% (2 inst.) com 100 usuários, contra 77% da única market e 56%+41% das duas: o banco continua sendo o gargalo provável.
+Ressalvas: um único notebook; a instância única rodou antes das duas (o banco tinha menos ordens acumuladas); a variação da instância única com 50 usuários foi grande (±4,3). Tratar como tendência, não como ganho exato. A rodada anterior, acima, deu diferença não conclusiva; as duas juntas indicam que duas instâncias **não custam desempenho** e, nesta rodada, ajudam a partir de 20 usuários.
 
 ### Tempo de execução das negociações
 
