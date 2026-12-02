@@ -104,15 +104,98 @@ Reexecutável: `python tests/part2/replicas.py`. Os 12 testes funcionais também
 | 50 | 36.6 ± 2.4 | 1907 | 26.5 ± 4.6 | 2634 |
 | 100 | 40.7 ± 3.0 | 2622 | 28.2 ± 2.3 | 4019 |
 
-**As duas instâncias reduziram a vazão e aumentaram a latência**, sem erros de infraestrutura. Causas prováveis, não isoladas: repasse entre instâncias, `NOTIFY` por evento e duas instâncias disputando a mesma CPU e o mesmo banco. As duas medições foram feitas em dias diferentes, na mesma máquina, o que também limita a comparação. O benefício obtido é de **disponibilidade**: com uma instância parada o mercado continua operando.
+**Correção (02/12):** a comparação acima juntava medições de **dias diferentes** (18/11 e 30/11) e não é confiável; a conclusão de que duas instâncias reduziam a vazão **não se sustenta**. A comparação válida é a da seção seguinte, feita no mesmo dia, com o mesmo script e o mesmo código.
 
 A seção 3 (falha do `market-service`) descreve a arquitetura de uma instância; com réplicas, parar uma delas não derruba o mercado. As limitações da seção 5 sobre instância única passam a valer para o PostgreSQL e o balanceador.
+
+## Testes de carga completos e falha com linha do tempo (02/12)
+
+Roteiro da seção 7.7 do enunciado: 5, 20, 50 e 100 usuários simultâneos mais **200 (sobrecarga)**, 3 repetições de 10 s e 1 de aquecimento descartada,
+média ± IC 95%. Cada usuário envia ordens limitadas aleatórias perto do preço. As duas configurações rodaram **no mesmo dia, com o mesmo script e o mesmo código**:
+*1 instância* = só a market-1 no ar (`docker-compose.single.yml`); *2 instâncias* = configuração padrão. Reexecutável: `python tests/part2/load_full.py`.
+
+### Vazão e latência
+
+| Usuários | Ordens/s (1 inst.) | p95 ms (1 inst.) | Ordens/s (2 inst.) | p95 ms (2 inst.) |
+|---|---|---|---|---|
+| 5 | 18.5 ± 1.0 | 367 ± 59 | 15.5 ± 8.2 | 650 ± 632 |
+| 20 | 18.4 ± 4.9 | 779 ± 163 | 19.5 ± 13.0 | 1021 ± 1270 |
+| 50 | 18.8 ± 1.1 | 871 ± 270 | 15.2 ± 11.1 | 1387 ± 1198 |
+| 100 | 21.4 ± 3.1 | 1126 ± 36 | 25.0 ± 1.5 | 1056 ± 540 |
+| 200 | 22.1 ± 2.2 | 1600 ± 161 | 27.2 ± 6.8 | 1965 ± 118 |
+
+![carga](../tests/part2/results/g_carga_comparativo.png)
+
+Resultado: a vazão fica entre ~15 e ~27 ordens/s e cresce pouco com mais usuários, enquanto a latência p95 sobe de ~0,4 s (5 usuários) para ~1,6 a 2,0 s (200): a fila cresce sem ganho de vazão (saturação). **Entre 1 e 2 instâncias não há diferença clara**: com 100 e 200 usuários as duas instâncias aparecem um pouco acima, mas os intervalos se sobrepõem. O benefício das réplicas é de disponibilidade, não de velocidade.
+
+### Tempo de execução das negociações
+
+Latência p95 de `POST /orders`, separando as ordens que **geraram negociação** das que **só entraram no livro** (medido no cliente).
+
+| Usuários | 1 inst.: com negociação p95 | 1 inst.: só livro p95 | 2 inst.: com negociação p95 | 2 inst.: só livro p95 |
+|---|---|---|---|---|
+| 5 | 388 ± 53 | 372 ± 105 | 705 ± 527 | 695 ± 862 |
+| 20 | 791 ± 127 | 829 ± 254 | 1146 ± 1752 | 976 ± 931 |
+| 50 | 769 ± 108 | 903 ± 204 | 1660 ± 2106 | 1414 ± 1311 |
+| 100 | 1182 ± 224 | 1127 ± 99 | 1080 ± 512 | 1090 ± 441 |
+| 200 | 1688 ± 350 | 1705 ± 168 | 2016 ± 166 | 1955 ± 232 |
+
+![negociacao](../tests/part2/results/g_negociacao.png)
+
+Casar a ordem e atualizar saldo e carteira dos dois lados não custou tempo perceptível a mais do que inserir no livro. Ressalva: só 54 a 91 envios por cenário geraram negociação, então os intervalos são largos.
+
+### Comportamento sob sobrecarga e erros
+
+| Usuários | Erros de infraestrutura | Timeouts | Ordens rejeitadas por regra (1 / 2 inst.) | CPU do gerador de carga (1 / 2 inst.) |
+|---|---|---|---|---|
+| 5 | 0 / 0 | 0 / 0 | 38 / 22 | 7% / 7% |
+| 20 | 0 / 0 | 0 / 0 | 51 / 64 | 9% / 9% |
+| 50 | 0 / 0 | 0 / 0 | 44 / 42 | 9% / 7% |
+| 100 | 0 / 0 | 0 / 0 | 72 / 76 | 9% / 11% |
+| 200 | 0 / 0 | 0 / 0 | 66 / 92 | 9% / 13% |
+
+Com 200 usuários o sistema **não falhou**: nenhum erro de infraestrutura nem timeout; a degradação aparece só como aumento de latência. O gerador de carga usou 7 a 13% de um núcleo, portanto não foi o limitante.
+
+### CPU e memória por contêiner (100 usuários, `docker stats` durante a carga)
+
+| Contêiner | CPU % 1 inst. | CPU % 2 inst. | Memória MiB 1 inst. | Memória MiB 2 inst. |
+|---|---|---|---|---|
+| PostgreSQL | 171.9 | 194.3 | 107.2 | 129.2 |
+| market-1 | 80.3 | 58.2 | 46.7 | 50.7 |
+| market-2 | - | 45.2 | - | 46.2 |
+| robôs | 3.7 | 4.4 | 31.6 | 30.7 |
+| auth | 0.3 | 0.2 | 43.3 | 41.5 |
+| balanceador | 3.4 | 4.2 | 5.8 | 7.6 |
+| frontend | 0.0 | 0.0 | 63.5 | 63.5 |
+
+![recursos](../tests/part2/results/g_recursos.png)
+
+O **PostgreSQL é o maior consumidor** (~1,7 a 1,9 núcleo de 4): é o gargalo provável, o que explica por que duas cópias da aplicação não aumentam a vazão. Dados brutos por cenário: `recursos_carga_*.csv`.
+
+### Falha controlada com linha do tempo (2 instâncias)
+
+6 clientes enviando ordens continuamente por ~78 s; aos 20 s `docker compose stop market-service` (market-1) e aos 52 s `docker compose start market-service`. Reexecutável: `python tests/part2/failover_timeline.py`.
+
+| Fase | Ordens | p50 ms | p95 ms | máx ms |
+|---|---|---|---|---|
+| Antes (0 a 20 s) | 413 | 191 | 647 | 1299 |
+| Market-1 parada (20 a 52 s) | 500 | 242 | 1096 | 1553 |
+| Depois (52 s em diante) | 469 | 237 | 673 | 1272 |
+
+- **Erros:** 0 em 1382 ordens. Durante a parada, a market-2 executou quase todas as ordens (inclusive dos ativos da market-1).
+- A market-1 voltou a executar seus ativos **6.2 s** depois do `start`.
+- Respostas ao enunciado (seção 15): componente que falhou = market-1; impacto esperado = ativos CAJU3, ARAC3 e SERT3 sem dona; detecção = falha de conexão no repasse e remoção pelo balanceador; reação = a market-2 assume; estado preservado = saldo, carteira e ordens (no banco); recuperação = a dona reassume.
+
+![falha](../tests/part2/results/g_failover.png)
+
+**Defeito encontrado e corrigido neste teste:** a primeira execução mostrou travadas de até **8 s** durante a falha (1.756 ordens, 0 erros, mas vazão zerada por alguns segundos). Diagnóstico (`diag_failover.py`): o repasse à dona usava `connect()` com timeout de 1 s, mas a consulta de DNS não obedece esse timeout, e com o contêiner parado o DNS do Docker levava ~8 s para desistir. Correção em `market-service/app/sharding.py`: resolução do nome com prazo de 1 s. Resultado: pior espera de **8 s para ~1,1 s** (1,5 s no teste completo). Uma ordem em andamento no instante da parada pode retornar erro e **não** é repetida automaticamente, para não duplicar.
 
 ## 5. Problemas encontrados, correções e limitações
 
 | Problema | Causa | Correção |
 |---|---|---|
 | F12 falhou na primeira execução do teste | Expectativa errada do teste (esperava 5 compras aceitas; só cabiam 4 pois R$ 0,06 já estavam reservados) | Teste passou a calcular o esperado a partir do saldo disponível |
+| Falha do market-service sob carga com 2 instâncias travava até 8 s | A consulta de DNS do repasse não respeitava o timeout de conexão | Resolução do nome com prazo de 1 s (`sharding.py`); pior espera caiu para ~1,1 s |
 | Resultados de carga não salvos | Scripts usavam caminho relativo ao diretório atual | Caminhos relativos ao arquivo do script |
 
 **Limitações que permanecem:** instância única do `market-service` (o lock por ativo é de processo; réplicas exigiriam travas no banco ou particionamento por ativo entre instâncias); PostgreSQL único; testes em uma só máquina; falhas de `npc-service`/PostgreSQL não testadas; sem teste de caos automatizado; picos de latência não explicados; sem monitor ativo de saúde dos serviços (apenas `/health` e `/metrics`).

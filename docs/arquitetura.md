@@ -82,7 +82,7 @@ flowchart LR
 
 ## Limitações conhecidas e evolução
 
-- **As réplicas não aumentaram a vazão nesta máquina: ela caiu** (ver relatório de testes). Há um salto a mais, o `NOTIFY` e as duas instâncias disputam a mesma CPU e o mesmo banco. O ganho é de disponibilidade.
+- **As réplicas não aumentaram a vazão de forma clara nesta máquina** (comparação no mesmo dia, ver relatório de testes): o PostgreSQL é o maior consumidor de CPU e o gargalo provável. O ganho é de disponibilidade.
 - PostgreSQL e balanceador são únicos: são os pontos únicos de falha. Evolução: réplica do banco e balanceador redundante.
 - A divisão dos ativos é fixa, por configuração; não há rebalanceamento automático nem eleição.
 - Eventos publicados por transações diferentes podem chegar fora de ordem; a tela se corrige no próximo evento ou ao ressincronizar.

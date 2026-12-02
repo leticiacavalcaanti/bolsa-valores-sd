@@ -35,6 +35,9 @@ python tests/part2/load.py 10 3                  # carga com 5, 20, 50 e 100 usu
 python tests/part2/faults.py market-service 15   # falha controlada
 ```
 
+Carga completa (5 a 200 usuários, tempo das negociações, CPU e memória): `python tests/part2/load_full.py`; falha com linha do tempo: `python tests/part2/failover_timeline.py`; gráficos: `python tests/part2/plots_completo.py`.
+Para medir com 1 instância: `docker compose -f docker-compose.yml -f docker-compose.single.yml up -d && docker compose stop market-service-2`.
+
 Réplicas (duas instâncias, balanceador na porta 8002): `python tests/part2/replicas.py` testa particionamento, failover e conservação.
 Falha para demonstrar: `docker compose stop market-service` (a outra instância assume) e `docker compose start market-service`.
 
