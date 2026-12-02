@@ -3,30 +3,30 @@
   "teste": "R1 cada ativo é executado pela instância dona, por qualquer porta de entrada",
   "status": "passou",
   "obtido": "{'CAJU3': ('market-1', 'market-1'), 'ARAC3': ('market-1', 'market-1'), 'SERT3': ('market-1', 'market-1'), 'MANG3': ('market-2', 'market-2'), 'FORR3': ('market-2', 'market-2')}",
-  "hora": "2026-11-30 14:05:57"
+  "hora": "2026-12-02 10:29:06"
  },
  {
   "teste": "R2 carga cruzada nas duas instâncias sem erro nem deadlock",
   "status": "passou",
   "obtido": "300 ordens, erros=[]",
-  "hora": "2026-11-30 14:06:18"
+  "hora": "2026-12-02 10:29:40"
  },
  {
   "teste": "R3 dinheiro e ativos se conservam; nada negativo",
   "status": "passou",
-  "obtido": "dinheiro 64700000.0 -> 66700000.0 (contas novas: 2000000.0), ativos 70000.0 -> 70000.0, negativos 0.0,0.0",
-  "hora": "2026-11-30 14:06:18"
+  "obtido": "dinheiro 98300000.0 -> 100300000.0 (contas novas: 2000000.0), ativos 70000.0 -> 70000.0, negativos 0.0,0.0",
+  "hora": "2026-12-02 10:29:40"
  },
  {
   "teste": "R4 failover: com market-1 parada, ordens do ativo dela são executadas pela market-2",
   "status": "passou",
-  "obtido": "12/12 aceitas por market-2; latência mediana 0.03s, máxima 4.02s",
-  "hora": "2026-11-30 14:06:30"
+  "obtido": "14/14 aceitas por market-2; latência mediana 0.11s, máxima 1.09s",
+  "hora": "2026-12-02 10:29:53"
  },
  {
   "teste": "R5 a dona volta e reassume o ativo",
   "status": "passou",
-  "obtido": "reassumiu em 4.6s após o start",
-  "hora": "2026-11-30 14:06:36"
+  "obtido": "reassumiu em 3.9s após o start",
+  "hora": "2026-12-02 10:29:59"
  }
 ]

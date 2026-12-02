@@ -1,0 +1,6 @@
+# Variante com UMA instância do market-service (mesmo código), usada só para comparar com as duas instâncias.
+# Uso:  docker compose -f docker-compose.yml -f docker-compose.single.yml up -d && docker compose stop market-service-2
+services:
+  market-service:
+    environment:
+      SHARDS: ""
